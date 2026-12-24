@@ -1,0 +1,54 @@
+name: Sync Public Suffix List
+
+permissions:
+  contents: write
+
+on:
+  # 每周一 UTC 03:17（北京 11:17）
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: psl-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Regenerate PSL data from upstream
+        run: python3 scripts/generate_psl.py
+
+      - name: Compare with committed data
+        id: diff
+        run: |
+          if git diff --quiet -- hihttp/src/main/ets/hihttp/psl/HiPublicSuffixData.ets; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "上游无变化，跳过"
+          else
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- hihttp/src/main/ets/hihttp/psl/HiPublicSuffixData.ets
+          fi
+
+      - name: Commit and push update
+        if: steps.diff.outputs.updated == 'true'
+        run: |
+          SHA=$(grep -oE "SHA256: '[0-9a-f]+'" hihttp/src/main/ets/hihttp/psl/HiPublicSuffixData.ets | head -1 | cut -d"'" -f2)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hihttp/src/main/ets/hihttp/psl/HiPublicSuffixData.ets
+          git commit -m "chore: 同步 Public Suffix List 上游数据" -m "Source SHA256: $SHA"
+          git push origin main
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ "${{ steps.diff.outputs.updated }}" = "true" ]; then
+            echo "PSL 有更新：已提交新数据文件" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "PSL 无变化：跳过" >> "$GITHUB_STEP_SUMMARY"
+          fi
