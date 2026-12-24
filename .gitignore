@@ -1,0 +1,22 @@
+/node_modules
+/oh_modules
+/.preview
+/build
+/.cxx
+/.test
+/.idea
+/.hvigor
+
+# 构建生成物
+/hihttp/BuildProfile.ets
+/hihttp/build/
+/hihttp/oh_modules/
+/hihttp/.cxx/
+/hihttp/.preview/
+/hihttp/.test/
+/local.properties
+
+# 临时产物
+__pycache__/
+*.log
+.claude/

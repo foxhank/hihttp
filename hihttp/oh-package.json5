@@ -1,0 +1,28 @@
+{
+  "name": "hihttp",
+  "version": "1.0.0",
+  "description": "ArkTS HTTP client for HarmonyOS with interceptors, caching, cookies and WebSocket support",
+  "main": "Index.ets",
+  "author": {
+    "name": "foxhank",
+    "email": "summer76527@outlook.com",
+    "url": "https://github.com/foxhank"
+  },
+  "repository": "https://github.com/foxhank/hihttp.git",
+  "homepage": "https://github.com/foxhank/hihttp",
+  "license": "Apache-2.0",
+  "keywords": [
+    "http",
+    "network",
+    "okhttp",
+    "rcp",
+    "harmonyos",
+    "websocket",
+    "cache",
+    "cookie"
+  ],
+  "tags": [
+    "Network"
+  ],
+  "dependencies": {}
+}

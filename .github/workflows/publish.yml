@@ -1,0 +1,102 @@
+name: Publish OHPM
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  HAR: hihttp/build/default/outputs/default/hihttp.har
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check tag matches package version
+        if: github.event_name == 'push'
+        run: |
+          version=$(grep -oP '^\s*"version"\s*:\s*"\K[^"]+' hihttp/oh-package.json5)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
+            exit 1
+          fi
+
+      - name: Set up Command Line Tools
+        run: |
+          curl -fsSL --retry 3 -o clt.zip https://github.com/foxhank/harmonyos-tool-chain/releases/download/6.1.0.860/commandline-tools-linux-x64-6.1.0.860.zip
+          echo '6285758db07053ba262048b108bdd044fda5ee24ed131e2c2d5d304e9cfba937  clt.zip' | sha256sum -c -
+          unzip -q clt.zip -d "$RUNNER_TEMP/clt"
+          echo "$RUNNER_TEMP/clt/command-line-tools/bin" >> "$GITHUB_PATH"
+          echo "DEVECO_SDK_HOME=$RUNNER_TEMP/clt/command-line-tools/sdk" >> "$GITHUB_ENV"
+          rm clt.zip
+
+      - name: Build HAR
+        run: |
+          ohpm install
+          hvigorw assembleHar -p buildMode=release < <(yes)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hihttp-har
+          path: ${{ env.HAR }}
+          if-no-files-found: error
+
+      # 手动运行到此为止，即使选择了 tag 也不发布。
+      - name: Install Expect
+        if: github.event_name == 'push'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq expect
+
+      - name: Publish to OHPM
+        if: github.event_name == 'push'
+        env:
+          OHPM_PUBLISH_ID: ${{ secrets.OHPM_PUBLISH_ID }}
+          OHPM_PUBLISH_KEY: ${{ secrets.OHPM_PUBLISH_KEY }}
+          PASSPHRASE: ${{ secrets.PASSPHRASE }}
+        run: |
+          : "${OHPM_PUBLISH_ID:?}" "${OHPM_PUBLISH_KEY:?}" "${PASSPHRASE:?}"
+          KEY=$(mktemp "$RUNNER_TEMP/ohpm-key.XXXXXX")
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$OHPM_PUBLISH_KEY" > "$KEY"
+          unset OHPM_PUBLISH_KEY
+          export KEY
+
+          expect -f - <<'TCL'
+          set timeout 180
+          set prompt "passphrase of the private key:"
+          set pass $env(PASSPHRASE)
+          unset env(PASSPHRASE)
+          spawn -noecho ohpm publish --publish_id $env(OHPM_PUBLISH_ID) --key_path $env(KEY) $env(HAR)
+          expect_before timeout {puts stderr "OHPM timed out"; exit 124} eof {
+            lassign [wait] pid id err status reason
+            exit [expr {$err || $reason ne "" ? 1 : $status}]
+          }
+          # OHPM 会忽略含回车的整块输入。等掩码出现后再单独发回车。
+          expect -ex $prompt
+          log_user 0
+          send -- $pass
+          expect -ex "*"
+          log_user 1
+          send -- "\r"
+          expect -ex $prompt {puts stderr "OHPM rejected the passphrase"; exit 1}
+          TCL
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/body.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/body.md" --generate-notes "$HAR"
